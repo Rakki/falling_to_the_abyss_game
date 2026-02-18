@@ -1,0 +1,1507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Падение в бездну</title>
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3/dist/phaser.js"></script>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #b0e0e6;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body>
+  <script src="./tg-adapter.js"></script>
+  <script>
+    const config = {
+      type: Phaser.CANVAS,
+      scale: {
+        mode: Phaser.Scale.RESIZE,
+        parent: 'body',
+        width: '100%',
+        height: '100%',
+        autoCenter: Phaser.Scale.CENTER_BOTH
+      },
+      pixelArt: true,
+      backgroundColor: 0x80BCFF,
+      physics: {
+        default: 'arcade',
+        arcade: {
+          gravity: { y: 520 },
+          debug: false
+        }
+      },
+      scene: { preload, create, update }
+    };
+
+    const game = new Phaser.Game(config);
+
+    const PLATFORM_TYPES = {
+      UP: 'up',
+      NONE: 'none'
+    };
+
+    const BOOST_TYPES = {
+      INVULNERABLE: 'invulnerable',
+      ROCKET: 'rocket',
+      BIG_COIN: 'big_coin',
+      HEART: 'heart'
+    };
+
+    const PLATFORM_WIDTH = 140;
+    const PLATFORM_HEIGHT = 22;
+    const BALL_RADIUS = 20;
+    const MOVE_SPEED_X = 220;
+    const CLOUDS_COUNT = 20;
+
+    const UP_SLOW_FACTOR = 0.35;
+    const MIN_IMPACT_SPEED = 180;
+    const BOOST_ROW_CHANCE = 0.72;
+    const SECOND_BOOST_CHANCE = 0.4;
+    const MUSIC_VOLUME = 0.55;
+    const MUSIC_CROSSFADE_MS = 900;
+    const INVULNERABLE_DURATION_MS = 7000;
+    const ROCKET_DURATION_MS = 7000;
+    const ROCKET_SPEED = 320;
+    const BOOST_BAR_WIDTH = 320;
+    const ABYSS_PROGRESS_SCORE = 1200;
+    const BACKGROUND_STOPS = [
+      { at: 0, color: { r: 128, g: 188, b: 255 } },
+      { at: 0.35, color: { r: 97, g: 153, b: 232 } },
+      { at: 0.62, color: { r: 42, g: 76, b: 138 } },
+      { at: 1, color: { r: 8, g: 12, b: 24 } }
+    ];
+    const MUSIC_TRACKS = {
+      menu: 'music-menu',
+      abyss_level_1: 'music-level-1'
+    };
+    const RUNTIME_PLATFORM = {
+      WEB: 'web',
+      YANDEX: 'yandex',
+      TELEGRAM: 'telegram'
+    };
+
+    let score = 0;
+    let lives = 5;
+    let scoreText;
+    let livesText;
+    let statusText;
+    let boostBarBg;
+    let boostBarFill;
+    let ball;
+    let clouds = [];
+    let platforms;
+    let coins;
+    let boosts;
+    let cursors;
+    let nextSpawnY = 0;
+    let invulnerableUntil = 0;
+    let isGameOver = false;
+    let hasStarted = false;
+    let startScreenContainer;
+    let gameOverContainer;
+    let rewardAdInProgress = false;
+    let currentBackground = { r: 128, g: 188, b: 255 };
+    let rocketUntil = 0;
+    let musicEnabled = true;
+    let currentMusicTheme = 'menu';
+    let activeMusic = null;
+    let secondaryMusic = null;
+    let activeMusicKey = null;
+    let musicFadeTween = null;
+    let audioScene = null;
+    let mobileControls = null;
+    const touchState = { left: false, right: false, up: false, down: false };
+    let runtimePlatform = RUNTIME_PLATFORM.WEB;
+    let yaSdk = null;
+    let tgWebApp = null;
+    let gameplayActive = false;
+    let platformInitAttempted = false;
+
+    function preload() {
+      const cloudCanvas = document.createElement('canvas');
+      cloudCanvas.width = 96;
+      cloudCanvas.height = 56;
+      const cloudCtx = cloudCanvas.getContext('2d');
+      cloudCtx.imageSmoothingEnabled = false;
+      cloudCtx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      cloudCtx.fillRect(12, 26, 72, 18);
+      cloudCtx.fillRect(20, 18, 20, 8);
+      cloudCtx.fillRect(36, 12, 24, 10);
+      cloudCtx.fillRect(58, 18, 18, 8);
+      cloudCtx.fillStyle = 'rgba(197, 228, 255, 0.95)';
+      cloudCtx.fillRect(18, 42, 58, 4);
+      game.textures.addCanvas('cloud', cloudCanvas);
+
+      const trampolineCanvas = document.createElement('canvas');
+      trampolineCanvas.width = PLATFORM_WIDTH;
+      trampolineCanvas.height = PLATFORM_HEIGHT;
+      const trampolineCtx = trampolineCanvas.getContext('2d');
+      trampolineCtx.imageSmoothingEnabled = false;
+      trampolineCtx.fillStyle = '#2e8d3a';
+      trampolineCtx.fillRect(0, 0, PLATFORM_WIDTH, 7);
+      trampolineCtx.fillStyle = '#5ccf63';
+      for (let x = 4; x < PLATFORM_WIDTH - 4; x += 10) {
+        trampolineCtx.fillRect(x, 1, 5, 4);
+      }
+      trampolineCtx.fillStyle = '#1f6d2d';
+      trampolineCtx.fillRect(0, 7, PLATFORM_WIDTH, 2);
+      trampolineCtx.fillStyle = '#a56a33';
+      trampolineCtx.fillRect(0, 9, PLATFORM_WIDTH, PLATFORM_HEIGHT - 9);
+      trampolineCtx.fillStyle = '#bf8145';
+      for (let x = 6; x < PLATFORM_WIDTH - 8; x += 26) {
+        trampolineCtx.fillRect(x, 12, 14, 3);
+      }
+      trampolineCtx.fillStyle = '#7a461d';
+      for (let x = 0; x <= PLATFORM_WIDTH; x += 18) {
+        trampolineCtx.fillRect(x, 9, 2, PLATFORM_HEIGHT - 9);
+      }
+      trampolineCtx.strokeStyle = '#643614';
+      trampolineCtx.lineWidth = 2;
+      trampolineCtx.strokeRect(1, 1, PLATFORM_WIDTH - 2, PLATFORM_HEIGHT - 2);
+      game.textures.addCanvas('platform-up', trampolineCanvas);
+
+      const rockCanvas = document.createElement('canvas');
+      rockCanvas.width = PLATFORM_WIDTH;
+      rockCanvas.height = PLATFORM_HEIGHT;
+      const rockCtx = rockCanvas.getContext('2d');
+      rockCtx.imageSmoothingEnabled = false;
+      rockCtx.fillStyle = '#696969';
+      rockCtx.fillRect(0, 5, PLATFORM_WIDTH, PLATFORM_HEIGHT - 5);
+      rockCtx.fillStyle = '#848484';
+      for (let x = 8; x < PLATFORM_WIDTH - 10; x += 20) {
+        rockCtx.fillRect(x, 10, 9, 4);
+      }
+      rockCtx.fillStyle = '#4f4f4f';
+      rockCtx.fillRect(0, 5, PLATFORM_WIDTH, 2);
+      rockCtx.strokeStyle = '#2f2f2f';
+      rockCtx.lineWidth = 2;
+      rockCtx.strokeRect(1, 6, PLATFORM_WIDTH - 2, PLATFORM_HEIGHT - 7);
+      rockCtx.fillStyle = '#2a2a2a';
+      for (let x = 6; x < PLATFORM_WIDTH - 6; x += 14) {
+        rockCtx.fillRect(x, 13, 4, 6);
+      }
+      rockCtx.fillStyle = '#d8d8d8';
+      for (let x = 2; x < PLATFORM_WIDTH - 8; x += 10) {
+        rockCtx.beginPath();
+        rockCtx.moveTo(x, 5);
+        rockCtx.lineTo(x + 4, 0);
+        rockCtx.lineTo(x + 8, 5);
+        rockCtx.closePath();
+        rockCtx.fill();
+      }
+      rockCtx.strokeStyle = '#9a9a9a';
+      for (let x = 2; x < PLATFORM_WIDTH - 8; x += 10) {
+        rockCtx.beginPath();
+        rockCtx.moveTo(x, 5);
+        rockCtx.lineTo(x + 4, 0);
+        rockCtx.lineTo(x + 8, 5);
+        rockCtx.stroke();
+      }
+      game.textures.addCanvas('platform-rock', rockCanvas);
+
+      const playerCanvas = document.createElement('canvas');
+      playerCanvas.width = 48;
+      playerCanvas.height = 48;
+      const playerCtx = playerCanvas.getContext('2d');
+      playerCtx.imageSmoothingEnabled = false;
+      playerCtx.fillStyle = '#c74d3d';
+      playerCtx.fillRect(12, 8, 24, 8);
+      playerCtx.fillStyle = '#ab2f2f';
+      playerCtx.fillRect(10, 14, 28, 4);
+      playerCtx.fillStyle = '#f1c59c';
+      playerCtx.fillRect(16, 18, 16, 8);
+      playerCtx.fillStyle = '#2f72d8';
+      playerCtx.fillRect(15, 26, 18, 12);
+      playerCtx.fillRect(12, 24, 4, 10);
+      playerCtx.fillRect(32, 24, 4, 10);
+      playerCtx.fillStyle = '#16346a';
+      playerCtx.fillRect(16, 38, 7, 6);
+      playerCtx.fillRect(26, 38, 7, 6);
+      playerCtx.fillStyle = '#2f2f2f';
+      playerCtx.fillRect(19, 21, 2, 2);
+      playerCtx.fillRect(27, 21, 2, 2);
+      game.textures.addCanvas('player', playerCanvas);
+
+      const coinCanvas = document.createElement('canvas');
+      coinCanvas.width = 48;
+      coinCanvas.height = 48;
+      const coinCtx = coinCanvas.getContext('2d');
+      coinCtx.imageSmoothingEnabled = false;
+      coinCtx.fillStyle = '#f7d640';
+      coinCtx.fillRect(14, 8, 20, 32);
+      coinCtx.fillStyle = '#f0bf26';
+      coinCtx.fillRect(10, 12, 4, 24);
+      coinCtx.fillRect(34, 12, 4, 24);
+      coinCtx.fillStyle = '#fff19b';
+      coinCtx.fillRect(20, 12, 6, 8);
+      coinCtx.fillStyle = '#cf9c15';
+      coinCtx.fillRect(14, 40, 20, 2);
+      game.textures.addCanvas('coin', coinCanvas);
+
+      const heartCanvas = document.createElement('canvas');
+      heartCanvas.width = 28;
+      heartCanvas.height = 24;
+      const heartCtx = heartCanvas.getContext('2d');
+      heartCtx.fillStyle = '#d11f3a';
+      heartCtx.beginPath();
+      heartCtx.moveTo(14, 21);
+      heartCtx.bezierCurveTo(2, 13, 3, 2, 10, 4);
+      heartCtx.bezierCurveTo(12, 5, 13, 7, 14, 8);
+      heartCtx.bezierCurveTo(15, 7, 16, 5, 18, 4);
+      heartCtx.bezierCurveTo(25, 2, 26, 13, 14, 21);
+      heartCtx.fill();
+      game.textures.addCanvas('ui-heart', heartCanvas);
+
+      const shieldCanvas = document.createElement('canvas');
+      shieldCanvas.width = 40;
+      shieldCanvas.height = 40;
+      const shieldCtx = shieldCanvas.getContext('2d');
+      shieldCtx.fillStyle = '#27c7ff';
+      shieldCtx.beginPath();
+      shieldCtx.moveTo(20, 4);
+      shieldCtx.lineTo(31, 9);
+      shieldCtx.lineTo(30, 23);
+      shieldCtx.lineTo(20, 35);
+      shieldCtx.lineTo(10, 23);
+      shieldCtx.lineTo(9, 9);
+      shieldCtx.closePath();
+      shieldCtx.fill();
+      shieldCtx.strokeStyle = '#0d82a6';
+      shieldCtx.lineWidth = 3;
+      shieldCtx.stroke();
+      game.textures.addCanvas('boost-invulnerable', shieldCanvas);
+
+      const rocketCanvas = document.createElement('canvas');
+      rocketCanvas.width = 40;
+      rocketCanvas.height = 40;
+      const rocketCtx = rocketCanvas.getContext('2d');
+      rocketCtx.save();
+      rocketCtx.translate(20, 20);
+      rocketCtx.rotate(-Math.PI / 4);
+      rocketCtx.fillStyle = '#8d5fe6';
+      rocketCtx.fillRect(-4, -11, 8, 18);
+      rocketCtx.beginPath();
+      rocketCtx.moveTo(-4, -11);
+      rocketCtx.lineTo(0, -17);
+      rocketCtx.lineTo(4, -11);
+      rocketCtx.closePath();
+      rocketCtx.fill();
+      rocketCtx.fillStyle = '#5e3faa';
+      rocketCtx.fillRect(-8, -5, 4, 8);
+      rocketCtx.fillRect(4, -5, 4, 8);
+      rocketCtx.fillStyle = '#ff7f50';
+      rocketCtx.beginPath();
+      rocketCtx.moveTo(-3, 7);
+      rocketCtx.lineTo(0, 14);
+      rocketCtx.lineTo(3, 7);
+      rocketCtx.closePath();
+      rocketCtx.fill();
+      rocketCtx.restore();
+      game.textures.addCanvas('boost-rocket', rocketCanvas);
+
+      const bigCoinBoostCanvas = document.createElement('canvas');
+      bigCoinBoostCanvas.width = 40;
+      bigCoinBoostCanvas.height = 40;
+      const bigCoinBoostCtx = bigCoinBoostCanvas.getContext('2d');
+      bigCoinBoostCtx.fillStyle = '#b86a3d';
+      bigCoinBoostCtx.beginPath();
+      bigCoinBoostCtx.arc(20, 20, 15, 0, Math.PI * 2);
+      bigCoinBoostCtx.fill();
+      bigCoinBoostCtx.strokeStyle = '#7f3f22';
+      bigCoinBoostCtx.lineWidth = 3;
+      bigCoinBoostCtx.stroke();
+      bigCoinBoostCtx.fillStyle = '#d89773';
+      bigCoinBoostCtx.beginPath();
+      bigCoinBoostCtx.arc(15, 14, 5, 0, Math.PI * 2);
+      bigCoinBoostCtx.fill();
+      bigCoinBoostCtx.strokeStyle = '#8d5030';
+      bigCoinBoostCtx.lineWidth = 2;
+      bigCoinBoostCtx.beginPath();
+      bigCoinBoostCtx.moveTo(11, 24);
+      bigCoinBoostCtx.lineTo(29, 24);
+      bigCoinBoostCtx.stroke();
+      game.textures.addCanvas('boost-big-coin', bigCoinBoostCanvas);
+
+      const boostHeartCanvas = document.createElement('canvas');
+      boostHeartCanvas.width = 40;
+      boostHeartCanvas.height = 40;
+      const boostHeartCtx = boostHeartCanvas.getContext('2d');
+      boostHeartCtx.fillStyle = '#ffffff';
+      boostHeartCtx.beginPath();
+      boostHeartCtx.arc(20, 20, 16, 0, Math.PI * 2);
+      boostHeartCtx.fill();
+      boostHeartCtx.strokeStyle = '#dbdbdb';
+      boostHeartCtx.lineWidth = 3;
+      boostHeartCtx.stroke();
+      boostHeartCtx.fillStyle = '#d11f3a';
+      boostHeartCtx.beginPath();
+      boostHeartCtx.moveTo(20, 29);
+      boostHeartCtx.bezierCurveTo(10, 22, 11, 13, 16, 14);
+      boostHeartCtx.bezierCurveTo(18, 14.5, 19, 16.5, 20, 17.5);
+      boostHeartCtx.bezierCurveTo(21, 16.5, 22, 14.5, 24, 14);
+      boostHeartCtx.bezierCurveTo(29, 13, 30, 22, 20, 29);
+      boostHeartCtx.fill();
+      game.textures.addCanvas('boost-heart', boostHeartCanvas);
+
+      const soundOnCanvas = document.createElement('canvas');
+      soundOnCanvas.width = 44;
+      soundOnCanvas.height = 44;
+      const soundOnCtx = soundOnCanvas.getContext('2d');
+      soundOnCtx.fillStyle = '#ffffff';
+      soundOnCtx.beginPath();
+      soundOnCtx.arc(22, 22, 20, 0, Math.PI * 2);
+      soundOnCtx.fill();
+      soundOnCtx.strokeStyle = '#2f4f4f';
+      soundOnCtx.lineWidth = 2;
+      soundOnCtx.stroke();
+      soundOnCtx.fillStyle = '#2f4f4f';
+      soundOnCtx.fillRect(10, 18, 7, 8);
+      soundOnCtx.beginPath();
+      soundOnCtx.moveTo(17, 18);
+      soundOnCtx.lineTo(23, 14);
+      soundOnCtx.lineTo(23, 30);
+      soundOnCtx.lineTo(17, 26);
+      soundOnCtx.closePath();
+      soundOnCtx.fill();
+      soundOnCtx.strokeStyle = '#2f4f4f';
+      soundOnCtx.lineWidth = 2.5;
+      soundOnCtx.beginPath();
+      soundOnCtx.arc(24, 22, 6, -0.8, 0.8);
+      soundOnCtx.stroke();
+      soundOnCtx.beginPath();
+      soundOnCtx.arc(24, 22, 10, -0.8, 0.8);
+      soundOnCtx.stroke();
+      game.textures.addCanvas('sound-on', soundOnCanvas);
+
+      const soundOffCanvas = document.createElement('canvas');
+      soundOffCanvas.width = 44;
+      soundOffCanvas.height = 44;
+      const soundOffCtx = soundOffCanvas.getContext('2d');
+      soundOffCtx.drawImage(soundOnCanvas, 0, 0);
+      soundOffCtx.strokeStyle = '#b00020';
+      soundOffCtx.lineWidth = 4;
+      soundOffCtx.beginPath();
+      soundOffCtx.moveTo(13, 31);
+      soundOffCtx.lineTo(31, 13);
+      soundOffCtx.stroke();
+      game.textures.addCanvas('sound-off', soundOffCanvas);
+
+      this.load.audio('music-menu', 'music/menu.ogg');
+      this.load.audio('music-level-1', 'music/level_1.ogg');
+      this.load.on('loaderror', (file) => {
+        console.warn('Asset failed to load:', file.key, file.src);
+      });
+    }
+
+    function create() {
+      const width = this.scale.width;
+      const height = this.scale.height;
+      audioScene = this;
+      runtimePlatform = detectRuntimePlatform();
+
+      this.cameras.main.setBounds(0, 0, width, 300000);
+      this.physics.world.setBounds(0, 0, width, 300000);
+
+      for (let i = 0; i < CLOUDS_COUNT; i++) {
+        createCloud(this, Phaser.Math.Between(0, width), Phaser.Math.Between(0, height * 3));
+      }
+
+      cursors = this.input.keyboard.createCursorKeys();
+      createMobileControls(this);
+      this.scale.on('resize', () => {
+        layoutMobileControls(this);
+      });
+      showStartScreen(this);
+      initPlatformIntegrations(this);
+    }
+
+    function showStartScreen(scene) {
+      setMobileControlsVisible(false);
+      const width = scene.scale.width;
+      const height = scene.scale.height;
+      const uiScale = Phaser.Math.Clamp(Math.min(width / 430, height / 820), 0.72, 1.16);
+      const panelWidth = Phaser.Math.Clamp(width - 28, 300, 520);
+      const panelHeight = Phaser.Math.Clamp(height - 32, 270, 380);
+      const centerX = width / 2;
+      const centerY = height / 2;
+
+      const overlay = scene.add.rectangle(centerX, centerY, width, height, 0x0a2230, 0.45).setScrollFactor(0);
+      const panel = scene.add.rectangle(centerX, centerY, panelWidth, panelHeight, 0xffffff, 0.92)
+        .setStrokeStyle(3, 0x2f4f4f)
+        .setScrollFactor(0);
+      const boostsY = centerY - panelHeight * 0.27;
+      const boostIconSize = Phaser.Math.Clamp(34 * uiScale, 24, 40);
+      const boostGap = Phaser.Math.Clamp(22 * uiScale, 14, 30);
+      const boostKeys = ['boost-invulnerable', 'boost-rocket', 'boost-big-coin', 'boost-heart'];
+      const totalWidth = boostKeys.length * boostIconSize + (boostKeys.length - 1) * boostGap;
+      const boostIcons = boostKeys.map((key, index) => {
+        const x = centerX - totalWidth / 2 + boostIconSize / 2 + index * (boostIconSize + boostGap);
+        return scene.add.image(x, boostsY, key)
+          .setDisplaySize(boostIconSize, boostIconSize)
+          .setScrollFactor(0);
+      });
+      const subtitle = scene.add.text(centerX, centerY - panelHeight * 0.05, 'Нажми Start, чтобы начать падение', {
+        fontSize: String(Math.floor(20 * uiScale)) + 'px',
+        color: '#2c3e50',
+        fontFamily: 'Arial'
+      }).setOrigin(0.5).setScrollFactor(0);
+      const startY = centerY + panelHeight * 0.2;
+      const startBtnWidth = Phaser.Math.Clamp(panelWidth * 0.58, 190, 290);
+      const startBtnHeight = Phaser.Math.Clamp(60 * uiScale, 48, 68);
+      const soundBtnY = Math.min(centerY + panelHeight / 2 - 34, startY + startBtnHeight / 2 + 42);
+      const soundBg = scene.add.circle(centerX, soundBtnY, Phaser.Math.Clamp(25 * uiScale, 20, 30), 0x0f2f3f, 0.42)
+        .setStrokeStyle(2, 0xe0eef5, 0.5)
+        .setScrollFactor(0)
+        .setInteractive({ useHandCursor: true });
+      const soundIcon = scene.add.image(centerX, soundBtnY, musicEnabled ? 'sound-on' : 'sound-off')
+        .setScale(Phaser.Math.Clamp(0.8 * uiScale, 0.65, 0.95))
+        .setAlpha(0.76)
+        .setScrollFactor(0)
+        .setInteractive({ useHandCursor: true });
+
+      const toggleSound = () => {
+        musicEnabled = !musicEnabled;
+        setMusicEnabled(musicEnabled);
+        soundIcon.setTexture(musicEnabled ? 'sound-on' : 'sound-off');
+      };
+      soundBg.on('pointerdown', toggleSound);
+      soundIcon.on('pointerdown', toggleSound);
+
+      const startButton = scene.add.rectangle(centerX, startY, startBtnWidth, startBtnHeight, 0x1f7a3f, 1)
+        .setStrokeStyle(3, 0x14552b)
+        .setScrollFactor(0)
+        .setInteractive({ useHandCursor: true });
+      const startText = scene.add.text(centerX, startY, 'START', {
+        fontSize: String(Math.floor(30 * uiScale)) + 'px',
+        color: '#ffffff',
+        fontFamily: 'Arial',
+        fontStyle: 'bold'
+      }).setOrigin(0.5).setScrollFactor(0);
+
+      startButton.on('pointerover', () => startButton.setFillStyle(0x2c9a50, 1));
+      startButton.on('pointerout', () => startButton.setFillStyle(0x1f7a3f, 1));
+      startButton.on('pointerdown', () => {
+        if (hasStarted) return;
+        setMusicTheme('abyss_level_1');
+        startMusicLoop();
+        setMusicEnabled(musicEnabled);
+        startLevel(scene);
+        hasStarted = true;
+        startScreenContainer.destroy(true);
+        startScreenContainer = null;
+      });
+
+      startScreenContainer = scene.add.container(0, 0, [
+        overlay, panel, ...boostIcons, subtitle, soundBg, soundIcon, startButton, startText
+      ]);
+      startScreenContainer.setDepth(1000);
+
+      setMusicTheme('menu');
+      startMusicLoop();
+      scene.input.once('pointerdown', () => {
+        if (!activeMusic || !activeMusic.isPlaying) {
+          startMusicLoop();
+        }
+      });
+    }
+
+    function setMusicTheme(themeKey) {
+      if (!MUSIC_TRACKS[themeKey]) return;
+      if (currentMusicTheme === themeKey) return;
+      currentMusicTheme = themeKey;
+      if (activeMusicKey && activeMusicKey !== MUSIC_TRACKS[currentMusicTheme]) {
+        startMusicLoop();
+      }
+    }
+
+    function startMusicLoop() {
+      if (!audioScene) return;
+
+      const preferredKey = MUSIC_TRACKS[currentMusicTheme] || MUSIC_TRACKS.menu;
+      const fallbackKey = MUSIC_TRACKS.menu;
+      let nextKey = preferredKey;
+      if (!audioScene.cache.audio.exists(nextKey)) {
+        if (audioScene.cache.audio.exists(fallbackKey)) {
+          nextKey = fallbackKey;
+        } else {
+          console.warn('No music keys in cache:', preferredKey, fallbackKey);
+          return;
+        }
+      }
+      if (activeMusic && activeMusicKey === nextKey && activeMusic.isPlaying) {
+        activeMusic.setVolume(musicEnabled ? MUSIC_VOLUME : 0);
+        return;
+      }
+
+      if (!activeMusic) {
+        activeMusic = audioScene.sound.add(nextKey, {
+          loop: true,
+          volume: musicEnabled ? MUSIC_VOLUME : 0
+        });
+        activeMusic.play();
+        activeMusicKey = nextKey;
+        return;
+      }
+
+      if (musicFadeTween) {
+        musicFadeTween.stop();
+        musicFadeTween = null;
+      }
+      if (secondaryMusic) {
+        secondaryMusic.stop();
+        secondaryMusic.destroy();
+        secondaryMusic = null;
+      }
+
+      const fromMusic = activeMusic;
+      const toMusic = audioScene.sound.add(nextKey, {
+        loop: true,
+        volume: 0
+      });
+      toMusic.play();
+
+      if (!musicEnabled) {
+        fromMusic.stop();
+        fromMusic.destroy();
+        activeMusic = toMusic;
+        activeMusicKey = nextKey;
+        activeMusic.setVolume(0);
+        return;
+      }
+
+      secondaryMusic = fromMusic;
+      activeMusic = toMusic;
+      activeMusicKey = nextKey;
+
+      musicFadeTween = audioScene.tweens.addCounter({
+        from: 0,
+        to: 1,
+        duration: MUSIC_CROSSFADE_MS,
+        onUpdate: (tween) => {
+          const t = tween.getValue();
+          if (secondaryMusic) {
+            secondaryMusic.setVolume((1 - t) * MUSIC_VOLUME);
+          }
+          if (activeMusic) {
+            activeMusic.setVolume(t * MUSIC_VOLUME);
+          }
+        },
+        onComplete: () => {
+          if (secondaryMusic) {
+            secondaryMusic.stop();
+            secondaryMusic.destroy();
+            secondaryMusic = null;
+          }
+          musicFadeTween = null;
+          if (activeMusic) {
+            activeMusic.setVolume(musicEnabled ? MUSIC_VOLUME : 0);
+          }
+        }
+      });
+    }
+
+    function setMusicEnabled(enabled) {
+      if (musicFadeTween) {
+        musicFadeTween.stop();
+        musicFadeTween = null;
+      }
+      if (secondaryMusic) {
+        secondaryMusic.stop();
+        secondaryMusic.destroy();
+        secondaryMusic = null;
+      }
+      if (activeMusic) {
+        activeMusic.setVolume(enabled ? MUSIC_VOLUME : 0);
+      }
+    }
+
+    function startLevel(scene) {
+      destroyCurrentRun();
+      const width = scene.scale.width;
+
+      score = 0;
+      lives = 5;
+      nextSpawnY = 0;
+      invulnerableUntil = 0;
+      rocketUntil = 0;
+      isGameOver = false;
+      rewardAdInProgress = false;
+      scene.physics.resume();
+      setMobileControlsVisible(true);
+      setGameplayActive(true);
+
+      platforms = scene.physics.add.staticGroup();
+      coins = scene.physics.add.group({ allowGravity: false, immovable: true });
+      boosts = scene.physics.add.group({ allowGravity: false, immovable: true });
+
+      ball = scene.add.image(width / 2, 120, 'player');
+      ball.setDisplaySize(44, 44);
+      scene.physics.add.existing(ball);
+      ball.body.setCircle(BALL_RADIUS);
+      ball.body.setCollideWorldBounds(true);
+      ball.body.setBounce(0);
+      ball.body.setMaxVelocity(500, 1600);
+
+      scene.add.image(20, 32, 'coin').setDisplaySize(24, 24).setScrollFactor(0).setOrigin(0.5);
+      scoreText = scene.add.text(38, 20, '0', {
+        fontSize: '24px',
+        color: '#111111',
+        fontFamily: 'Arial'
+      }).setScrollFactor(0);
+
+      scene.add.image(20, 64, 'ui-heart').setDisplaySize(22, 20).setScrollFactor(0).setOrigin(0.5);
+      livesText = scene.add.text(38, 52, '5', {
+        fontSize: '22px',
+        color: '#8b0000',
+        fontFamily: 'Arial'
+      }).setScrollFactor(0);
+
+      statusText = scene.add.text(scene.scale.width / 2, 36, '', {
+        fontSize: '30px',
+        color: '#ffffff',
+        fontFamily: 'Arial'
+      }).setOrigin(0.5).setScrollFactor(0);
+      boostBarBg = scene.add.rectangle(scene.scale.width / 2, 70, BOOST_BAR_WIDTH, 14, 0x000000, 0.35)
+        .setOrigin(0.5, 0.5)
+        .setScrollFactor(0)
+        .setVisible(false);
+      boostBarFill = scene.add.rectangle(scene.scale.width / 2 - BOOST_BAR_WIDTH / 2, 70, BOOST_BAR_WIDTH, 14, 0x2dd36f, 0.95)
+        .setOrigin(0, 0.5)
+        .setScrollFactor(0)
+        .setVisible(false);
+
+      scene.cameras.main.startFollow(ball, true, 0.08, 0.08);
+
+      scene.physics.add.overlap(ball, platforms, handlePlatformImpact, null, scene);
+      scene.physics.add.overlap(ball, coins, collectCoin, null, scene);
+      scene.physics.add.overlap(ball, boosts, collectBoost, null, scene);
+
+      const startY = ball.y + 260;
+      for (let i = 0; i < 9; i++) {
+        spawnPlatformRow(scene, startY + i * Phaser.Math.Between(180, 280));
+      }
+      nextSpawnY = startY + 9 * 230;
+    }
+
+    function destroyCurrentRun() {
+      if (gameOverContainer) {
+        gameOverContainer.destroy(true);
+        gameOverContainer = null;
+      }
+      if (platforms) {
+        platforms.clear(true, true);
+        platforms = null;
+      }
+      if (coins) {
+        coins.clear(true, true);
+        coins = null;
+      }
+      if (boosts) {
+        boosts.clear(true, true);
+        boosts = null;
+      }
+      if (ball) {
+        ball.destroy();
+        ball = null;
+      }
+      if (scoreText) {
+        scoreText.destroy();
+        scoreText = null;
+      }
+      if (livesText) {
+        livesText.destroy();
+        livesText = null;
+      }
+      if (statusText) {
+        statusText.destroy();
+        statusText = null;
+      }
+      if (boostBarBg) {
+        boostBarBg.destroy();
+        boostBarBg = null;
+      }
+      if (boostBarFill) {
+        boostBarFill.destroy();
+        boostBarFill = null;
+      }
+    }
+
+    function update() {
+      const width = this.scale.width;
+      const height = this.scale.height;
+
+      updateBackgroundByScore(this);
+      updateClouds(this, width, height);
+
+      if (!hasStarted || isGameOver) return;
+
+      const isRocketActive = this.time.now < rocketUntil;
+      const leftPressed = Boolean(cursors?.left?.isDown) || touchState.left;
+      const rightPressed = Boolean(cursors?.right?.isDown) || touchState.right;
+      const upPressed = Boolean(cursors?.up?.isDown) || touchState.up;
+      const downPressed = Boolean(cursors?.down?.isDown) || touchState.down;
+      if (isRocketActive) {
+        ball.body.setAllowGravity(false);
+        let vx = 0;
+        let vy = 0;
+        if (leftPressed) vx -= ROCKET_SPEED;
+        if (rightPressed) vx += ROCKET_SPEED;
+        if (upPressed) vy -= ROCKET_SPEED;
+        if (downPressed) vy += ROCKET_SPEED;
+        ball.body.setVelocity(vx, vy);
+      } else {
+        ball.body.setAllowGravity(true);
+        if (leftPressed) {
+          ball.body.setVelocityX(-MOVE_SPEED_X);
+        } else if (rightPressed) {
+          ball.body.setVelocityX(MOVE_SPEED_X);
+        } else {
+          ball.body.setVelocityX(0);
+        }
+      }
+
+      while (ball.y + height * 2 > nextSpawnY) {
+        spawnPlatformRow(this, nextSpawnY);
+        nextSpawnY += Phaser.Math.Between(190, 290);
+      }
+
+      updateBoostStatus(this.time.now);
+      cleanupFarObjects(this, height);
+    }
+
+    function updateBackgroundByScore(scene) {
+      const target = getBackgroundColorByScore(score);
+      const smoothing = 0.025;
+      currentBackground.r = Phaser.Math.Linear(currentBackground.r, target.r, smoothing);
+      currentBackground.g = Phaser.Math.Linear(currentBackground.g, target.g, smoothing);
+      currentBackground.b = Phaser.Math.Linear(currentBackground.b, target.b, smoothing);
+      scene.cameras.main.setBackgroundColor(Phaser.Display.Color.GetColor(
+        Math.floor(currentBackground.r),
+        Math.floor(currentBackground.g),
+        Math.floor(currentBackground.b)
+      ));
+    }
+
+    function getBackgroundColorByScore(currentScore) {
+      const t = Phaser.Math.Clamp(currentScore / ABYSS_PROGRESS_SCORE, 0, 1);
+      for (let i = 0; i < BACKGROUND_STOPS.length - 1; i++) {
+        const from = BACKGROUND_STOPS[i];
+        const to = BACKGROUND_STOPS[i + 1];
+        if (t >= from.at && t <= to.at) {
+          const localT = (t - from.at) / (to.at - from.at);
+          return {
+            r: Phaser.Math.Linear(from.color.r, to.color.r, localT),
+            g: Phaser.Math.Linear(from.color.g, to.color.g, localT),
+            b: Phaser.Math.Linear(from.color.b, to.color.b, localT)
+          };
+        }
+      }
+      return BACKGROUND_STOPS[BACKGROUND_STOPS.length - 1].color;
+    }
+
+    function updateClouds(scene, width, height) {
+      const anchorY = hasStarted && ball ? ball.y : scene.cameras.main.worldView.centerY;
+      clouds.forEach((cloud) => {
+        cloud.x += cloud.speed;
+        if (cloud.x > width + 120) {
+          cloud.x = -120;
+          cloud.y = Phaser.Math.Between(anchorY - height, anchorY + height * 2);
+        }
+      });
+    }
+
+    function createCloud(scene, x, y) {
+      const cloud = scene.add.image(x, y, 'cloud');
+      cloud.setAlpha(0.72);
+      cloud.setScale(Phaser.Math.FloatBetween(1.2, 2.2));
+      cloud.speed = Phaser.Math.FloatBetween(0.18, 0.42);
+      clouds.push(cloud);
+    }
+
+    function spawnPlatformRow(scene, rowY) {
+      const width = scene.scale.width;
+      const baseCount = Phaser.Math.Between(2, 3);
+      const minX = PLATFORM_WIDTH / 2 + 8;
+      const maxX = width - PLATFORM_WIDTH / 2 - 8;
+      const span = Math.max(1, maxX - minX);
+      const extraByWidth = Math.floor(width / 900);
+      const minPassage = BALL_RADIUS * 2 + 8;
+      const minCenterGap = PLATFORM_WIDTH + minPassage;
+      const maxPlatformsByWidth = Math.max(1, Math.floor(span / minCenterGap) + 1);
+      const desiredCount = Phaser.Math.Clamp(baseCount + extraByWidth, 1, 5);
+      const platformCount = Phaser.Math.Clamp(Math.min(desiredCount, maxPlatformsByWidth), 1, 5);
+      const edgeBand = Math.min(220, Math.max(90, span * 0.16));
+
+      const positions = [];
+      const forceEdgeSide = Math.random() < 0.5 ? 'left' : 'right';
+      if (forceEdgeSide === 'left') {
+        positions.push(Phaser.Math.Between(Math.floor(minX), Math.floor(minX + edgeBand)));
+      } else {
+        positions.push(Phaser.Math.Between(Math.floor(maxX - edgeBand), Math.floor(maxX)));
+      }
+
+      let attempts = 0;
+      const minGap = Math.max(28, Math.min(minCenterGap, span));
+      while (positions.length < platformCount && attempts < 120) {
+        attempts += 1;
+        const candidate = Phaser.Math.Between(Math.floor(minX), Math.floor(maxX));
+        const tooClose = positions.some((x) => Math.abs(x - candidate) < minGap);
+        if (!tooClose) {
+          positions.push(candidate);
+        }
+      }
+      while (positions.length < platformCount) {
+        positions.push(Phaser.Math.Between(Math.floor(minX), Math.floor(maxX)));
+      }
+      positions.sort((a, b) => a - b);
+      const rockCount = getRockCountForRow(score, platformCount);
+      const rockSlots = new Set();
+      while (rockSlots.size < rockCount) {
+        rockSlots.add(Phaser.Math.Between(0, platformCount - 1));
+      }
+      if (platformCount === 1 && score >= 70 && Math.random() < 0.42) {
+        rockSlots.add(0);
+      }
+      if (rockCount > 0 && score >= 90 && platformCount > 1 && Math.random() < 0.8) {
+        rockSlots.add(forceEdgeSide === 'left' ? 0 : platformCount - 1);
+      }
+      if (rockCount > 1 && score >= 180 && platformCount > 2 && Math.random() < 0.4) {
+        rockSlots.add(0);
+        rockSlots.add(platformCount - 1);
+      }
+
+      for (let i = 0; i < platformCount; i++) {
+        const x = positions[i];
+
+        const type = rockSlots.has(i) ? PLATFORM_TYPES.NONE : PLATFORM_TYPES.UP;
+
+        createPlatform(scene, x, rowY, type);
+      }
+
+      spawnCoinsNearRow(scene, rowY, Phaser.Math.Between(1, 3));
+
+      const mobileBoostFactor = Phaser.Math.Clamp((width - 360) / 520, 0.55, 1);
+      const boostRowChance = BOOST_ROW_CHANCE * mobileBoostFactor;
+      const secondBoostChance = SECOND_BOOST_CHANCE * mobileBoostFactor * 0.8;
+      if (Math.random() < boostRowChance) {
+        const spawns = Math.random() < secondBoostChance ? 2 : 1;
+        for (let i = 0; i < spawns; i++) {
+          const boostType = Phaser.Utils.Array.GetRandom(Object.values(BOOST_TYPES));
+          spawnBoost(scene, Phaser.Math.Between(40, width - 40), rowY - Phaser.Math.Between(40, 140), boostType);
+        }
+      }
+    }
+
+    function getRockCountForRow(currentScore, platformCount) {
+      if (currentScore < 25) return 0;
+
+      let expectedRocks = 0;
+      if (currentScore < 100) {
+        // 25..100: only single rocks, and not every row.
+        const t = (currentScore - 25) / 75;
+        expectedRocks = Phaser.Math.Linear(0.2, 0.95, t);
+      } else if (currentScore < 300) {
+        // 100..300: smooth growth from ~1 to ~1.6.
+        const t = (currentScore - 100) / 200;
+        expectedRocks = Phaser.Math.Linear(1.0, 1.6, t);
+      } else if (currentScore < 700) {
+        // 300..700: keep increasing pressure.
+        const t = (currentScore - 300) / 400;
+        expectedRocks = Phaser.Math.Linear(1.6, 2.2, t);
+      } else {
+        expectedRocks = 2.2;
+      }
+
+      let rocks = Math.floor(expectedRocks);
+      if (Math.random() < expectedRocks - rocks) {
+        rocks += 1;
+      }
+
+      if (currentScore < 100) {
+        rocks = Math.min(rocks, 1);
+      }
+
+      return Phaser.Math.Clamp(rocks, 0, Math.max(0, platformCount - 1));
+    }
+
+    function createPlatform(scene, x, y, type) {
+      const textureKey = type === PLATFORM_TYPES.UP
+        ? 'platform-up'
+        : 'platform-rock';
+      const platform = platforms.create(x, y, textureKey);
+      platform.refreshBody();
+      platform.type = type;
+      platform.lastHitAt = 0;
+      platform.hitRegistered = false;
+    }
+
+    function spawnCoinsNearRow(scene, rowY, amount) {
+      const width = scene.scale.width;
+      for (let i = 0; i < amount; i++) {
+        const x = Phaser.Math.Between(20, width - 20);
+        const y = rowY - Phaser.Math.Between(40, 140);
+        createCoin(x, y);
+      }
+    }
+
+    function createCoin(x, y) {
+      const coin = coins.create(x, y, 'coin');
+      coin.setDisplaySize(24, 24);
+      coin.body.setSize(24, 24);
+      coin.body.setAllowGravity(false);
+      coin.value = 10;
+    }
+
+    function spawnBoost(scene, x, y, type) {
+      let textureKey = 'boost-big-coin';
+      if (type === BOOST_TYPES.INVULNERABLE) {
+        textureKey = 'boost-invulnerable';
+      } else if (type === BOOST_TYPES.ROCKET) {
+        textureKey = 'boost-rocket';
+      } else if (type === BOOST_TYPES.HEART) {
+        textureKey = 'boost-heart';
+      }
+
+      const boost = boosts.create(x, y, textureKey);
+      boost.setDisplaySize(32, 32);
+      boost.body.setSize(32, 32);
+      boost.body.setAllowGravity(false);
+      boost.type = type;
+    }
+
+    function handlePlatformImpact(ballObj, platform) {
+      if (isGameOver) return;
+      if (ballObj.body.velocity.y <= 0) return;
+
+      const ballBottom = ballObj.body.y + ballObj.body.height;
+      const platformTop = platform.body.y;
+
+      if (ballBottom < platformTop - 2 || ballBottom > platformTop + 26) {
+        return;
+      }
+
+      const now = this.time.now;
+      if (now - platform.lastHitAt < 140) return;
+      platform.lastHitAt = now;
+
+      if (this.time.now < invulnerableUntil) {
+        platform.destroy();
+        score += 5;
+        updateScoreUI();
+        return;
+      }
+
+      const currentSpeed = Math.max(Math.abs(ballObj.body.velocity.y), MIN_IMPACT_SPEED);
+
+      if (platform.type === PLATFORM_TYPES.UP) {
+        const nextSpeed = Math.max(MIN_IMPACT_SPEED, currentSpeed * (1 - UP_SLOW_FACTOR));
+        ballObj.body.setVelocityY(-nextSpeed);
+        ballObj.y = platformTop - BALL_RADIUS - 3;
+      } else {
+        if (platform.hitRegistered) return;
+        platform.hitRegistered = true;
+        platform.body.enable = false;
+        this.tweens.add({
+          targets: platform,
+          alpha: 0.2,
+          duration: 70,
+          yoyo: true,
+          repeat: 4,
+          onComplete: () => {
+            if (platform.active) {
+              platform.destroy();
+            }
+          }
+        });
+        lives = Math.max(0, lives - 1);
+        updateLivesUI();
+        if (lives === 0) {
+          triggerGameOver.call(this);
+        }
+      }
+    }
+
+    function collectCoin(ballObj, coin) {
+      score += coin.value;
+      coin.destroy();
+      updateScoreUI();
+    }
+
+    function collectBoost(ballObj, boost) {
+      const type = boost.type;
+      boost.destroy();
+
+      if (type === BOOST_TYPES.INVULNERABLE) {
+        invulnerableUntil = this.time.now + INVULNERABLE_DURATION_MS;
+      } else if (type === BOOST_TYPES.ROCKET) {
+        rocketUntil = this.time.now + ROCKET_DURATION_MS;
+      } else if (type === BOOST_TYPES.BIG_COIN) {
+        score += 25;
+        updateScoreUI();
+      } else if (type === BOOST_TYPES.HEART) {
+        lives += 1;
+        updateLivesUI();
+      }
+    }
+
+    function updateScoreUI() {
+      scoreText.setText(String(score));
+    }
+
+    function updateLivesUI() {
+      livesText.setText(String(lives));
+    }
+
+    function updateBoostStatus(sceneTime) {
+      const centerX = statusText.scene.scale.width / 2;
+      statusText.x = centerX;
+      boostBarBg.x = centerX;
+      boostBarFill.x = centerX - BOOST_BAR_WIDTH / 2;
+
+      if (sceneTime < invulnerableUntil) {
+        const remaining = invulnerableUntil - sceneTime;
+        const progress = Phaser.Math.Clamp(remaining / INVULNERABLE_DURATION_MS, 0, 1);
+        const secondsLeft = (remaining / 1000).toFixed(1);
+        statusText.setText('Shield ' + secondsLeft + 's');
+        boostBarBg.setVisible(true);
+        boostBarFill.setVisible(true);
+        boostBarFill.scaleX = progress;
+        boostBarFill.setFillStyle(0x2dd36f, 0.95);
+        return;
+      }
+      if (sceneTime < rocketUntil) {
+        const remaining = rocketUntil - sceneTime;
+        const progress = Phaser.Math.Clamp(remaining / ROCKET_DURATION_MS, 0, 1);
+        const secondsLeft = (remaining / 1000).toFixed(1);
+        statusText.setText('Rocket ' + secondsLeft + 's');
+        boostBarBg.setVisible(true);
+        boostBarFill.setVisible(true);
+        boostBarFill.scaleX = progress;
+        boostBarFill.setFillStyle(0xff9f43, 0.95);
+        return;
+      }
+      statusText.setText('');
+      boostBarBg.setVisible(false);
+      boostBarFill.setVisible(false);
+    }
+
+    function createMobileControls(scene) {
+      if (!isTouchLikelyDevice()) return;
+      if (mobileControls) return;
+
+      scene.input.addPointer(4);
+
+      const createJoystick = (label) => {
+        const base = scene.add.circle(0, 0, 44, 0x17364b, 0.42)
+          .setStrokeStyle(2, 0xd7e6ef, 0.4)
+          .setScrollFactor(0)
+          .setDepth(950)
+          .setInteractive({ useHandCursor: false });
+        const stick = scene.add.circle(0, 0, 20, 0x2b6283, 0.85)
+          .setStrokeStyle(2, 0xe7f3fa, 0.55)
+          .setScrollFactor(0)
+          .setDepth(951)
+          .setInteractive({ useHandCursor: false });
+        const text = scene.add.text(0, 0, label, {
+          fontSize: '14px',
+          color: '#e8f5ff',
+          fontFamily: 'Arial',
+          fontStyle: 'bold'
+        }).setOrigin(0.5).setScrollFactor(0).setDepth(952);
+
+        return {
+          base,
+          stick,
+          text,
+          pointerId: null,
+          radius: 44,
+          deadZone: 0.34,
+          dx: 0,
+          dy: 0
+        };
+      };
+
+      mobileControls = {
+        move: createJoystick('MOVE')
+      };
+
+      const activateJoystick = (joystick, pointer) => {
+        if (joystick.pointerId !== null && joystick.pointerId !== pointer.id) return;
+        joystick.pointerId = pointer.id;
+        updateJoystickByPointer(joystick, pointer);
+      };
+
+      const bindJoystick = (joystick) => {
+        joystick.base.on('pointerdown', (pointer) => activateJoystick(joystick, pointer));
+        joystick.stick.on('pointerdown', (pointer) => activateJoystick(joystick, pointer));
+      };
+
+      bindJoystick(mobileControls.move);
+
+      scene.input.on('pointermove', (pointer) => {
+        if (!mobileControls) return;
+        if (mobileControls.move.pointerId === pointer.id) {
+          updateJoystickByPointer(mobileControls.move, pointer);
+        }
+      });
+
+      const releasePointer = (pointer) => {
+        if (!mobileControls) return;
+        if (mobileControls.move.pointerId === pointer.id) {
+          resetJoystick(mobileControls.move);
+        }
+        applyTouchStateFromJoysticks();
+      };
+      scene.input.on('pointerup', releasePointer);
+      scene.input.on('pointerupoutside', releasePointer);
+
+      layoutMobileControls(scene);
+      setMobileControlsVisible(false);
+    }
+
+    function layoutMobileControls(scene) {
+      if (!mobileControls) return;
+      const width = scene.scale.width;
+      const height = scene.scale.height;
+      const size = Phaser.Math.Clamp(Math.min(width, height) * 0.2, 78, 126);
+      const margin = Math.floor(Math.max(14, width * 0.035));
+      const baseY = height - margin - size / 2;
+
+      placeJoystick(mobileControls.move, width - margin - size / 2, baseY, size);
+    }
+
+    function placeJoystick(joystick, x, y, size) {
+      joystick.radius = size / 2;
+      joystick.base.setPosition(x, y);
+      joystick.base.setRadius(joystick.radius);
+      joystick.stick.setPosition(x, y);
+      joystick.stick.setRadius(joystick.radius * 0.44);
+      joystick.text.setPosition(x, y + joystick.radius + 12);
+      joystick.text.setFontSize(String(Math.floor(Phaser.Math.Clamp(joystick.radius * 0.34, 12, 20))) + 'px');
+      if (joystick.pointerId === null) {
+        joystick.dx = 0;
+        joystick.dy = 0;
+      }
+    }
+
+    function updateJoystickByPointer(joystick, pointer) {
+      const maxOffset = joystick.radius * 0.68;
+      const dx = pointer.x - joystick.base.x;
+      const dy = pointer.y - joystick.base.y;
+      const distance = Math.hypot(dx, dy);
+      const k = distance > maxOffset ? (maxOffset / Math.max(distance, 0.001)) : 1;
+      const clampedX = dx * k;
+      const clampedY = dy * k;
+      joystick.stick.setPosition(joystick.base.x + clampedX, joystick.base.y + clampedY);
+      joystick.dx = clampedX / maxOffset;
+      joystick.dy = clampedY / maxOffset;
+      joystick.base.setFillStyle(0x21506c, 0.56);
+      applyTouchStateFromJoysticks();
+    }
+
+    function resetJoystick(joystick) {
+      joystick.pointerId = null;
+      joystick.dx = 0;
+      joystick.dy = 0;
+      joystick.stick.setPosition(joystick.base.x, joystick.base.y);
+      joystick.base.setFillStyle(0x17364b, 0.42);
+    }
+
+    function applyTouchStateFromJoysticks() {
+      if (!mobileControls) {
+        touchState.left = false;
+        touchState.right = false;
+        touchState.up = false;
+        touchState.down = false;
+        return;
+      }
+      const move = mobileControls.move;
+      touchState.left = move.dx < -move.deadZone;
+      touchState.right = move.dx > move.deadZone;
+      touchState.up = move.dy < -move.deadZone;
+      touchState.down = move.dy > move.deadZone;
+    }
+
+    function isTouchLikelyDevice() {
+      if (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) return true;
+      if (typeof window !== 'undefined' && window.matchMedia) {
+        return window.matchMedia('(pointer: coarse)').matches;
+      }
+      return false;
+    }
+
+    function setMobileControlsVisible(visible) {
+      if (!mobileControls) return;
+      touchState.left = false;
+      touchState.right = false;
+      touchState.up = false;
+      touchState.down = false;
+      Object.values(mobileControls).forEach((joystick) => {
+        resetJoystick(joystick);
+        joystick.base.setVisible(visible);
+        joystick.stick.setVisible(visible);
+        joystick.text.setVisible(visible);
+        if (visible) {
+          joystick.base.setInteractive({ useHandCursor: false });
+          joystick.stick.setInteractive({ useHandCursor: false });
+        } else {
+          joystick.base.disableInteractive();
+          joystick.stick.disableInteractive();
+        }
+      });
+    }
+
+    function triggerGameOver() {
+      isGameOver = true;
+      this.physics.pause();
+      setMobileControlsVisible(false);
+      setGameplayActive(false);
+      ball.setTint(0x777777);
+      statusText.setText('');
+      const centerX = this.scale.width / 2;
+      const centerY = this.scale.height / 2;
+
+      const overlay = this.add.rectangle(centerX, centerY, this.scale.width, this.scale.height, 0x081520, 0.5)
+        .setScrollFactor(0);
+      const panel = this.add.rectangle(centerX, centerY, 460, 290, 0xffffff, 0.95)
+        .setStrokeStyle(3, 0x23384d)
+        .setScrollFactor(0);
+      const title = this.add.text(centerX, centerY - 86, 'GAME OVER', {
+        fontSize: '56px',
+        color: '#8b0000',
+        fontFamily: 'Arial',
+        fontStyle: 'bold'
+      }).setOrigin(0.5).setScrollFactor(0);
+      const subtitle = this.add.text(centerX, centerY - 36, 'Что дальше?', {
+        fontSize: '28px',
+        color: '#1a1a1a',
+        fontFamily: 'Arial'
+      }).setOrigin(0.5).setScrollFactor(0);
+
+      const restartBtn = this.add.rectangle(centerX, centerY + 28, 310, 56, 0x1f7a3f, 1)
+        .setStrokeStyle(3, 0x14552b)
+        .setScrollFactor(0)
+        .setInteractive({ useHandCursor: true });
+      const restartText = this.add.text(centerX, centerY + 28, 'ПЕРЕЗАПУСК', {
+        fontSize: '28px',
+        color: '#ffffff',
+        fontFamily: 'Arial',
+        fontStyle: 'bold'
+      }).setOrigin(0.5).setScrollFactor(0);
+
+      const adBtn = this.add.rectangle(centerX, centerY + 98, 310, 56, 0xe67e22, 1)
+        .setStrokeStyle(3, 0xa95714)
+        .setScrollFactor(0)
+        .setInteractive({ useHandCursor: true });
+      const adText = this.add.text(centerX, centerY + 98, '+2 ЖИЗНИ ЗА РЕКЛАМУ', {
+        fontSize: '23px',
+        color: '#ffffff',
+        fontFamily: 'Arial',
+        fontStyle: 'bold'
+      }).setOrigin(0.5).setScrollFactor(0);
+
+      restartBtn.on('pointerover', () => restartBtn.setFillStyle(0x2c9a50, 1));
+      restartBtn.on('pointerout', () => restartBtn.setFillStyle(0x1f7a3f, 1));
+      adBtn.on('pointerover', () => adBtn.setFillStyle(0xf39a3f, 1));
+      adBtn.on('pointerout', () => adBtn.setFillStyle(0xe67e22, 1));
+
+      restartBtn.on('pointerdown', () => {
+        startLevel(this);
+      });
+      adBtn.on('pointerdown', async () => {
+        if (rewardAdInProgress) return;
+        rewardAdInProgress = true;
+        adBtn.disableInteractive();
+        adText.setText('Загрузка рекламы...');
+        const rewarded = await showRewardedAd(this);
+        rewardAdInProgress = false;
+        if (!rewarded || !isGameOver) {
+          if (isGameOver) {
+            adText.setText('Реклама не досмотрена');
+            this.time.delayedCall(900, () => {
+              if (isGameOver && gameOverContainer) {
+                adText.setText('+2 ЖИЗНИ ЗА РЕКЛАМУ');
+                adBtn.setInteractive({ useHandCursor: true });
+              }
+            });
+          }
+          return;
+        }
+        lives = Math.max(1, lives) + 2;
+        updateLivesUI();
+        isGameOver = false;
+        ball.clearTint();
+        this.physics.resume();
+        setMobileControlsVisible(true);
+        setGameplayActive(true);
+        if (gameOverContainer) {
+          gameOverContainer.destroy(true);
+          gameOverContainer = null;
+        }
+      });
+
+      gameOverContainer = this.add.container(0, 0, [
+        overlay, panel, title, subtitle, restartBtn, restartText, adBtn, adText
+      ]);
+      gameOverContainer.setDepth(1100);
+    }
+
+    function detectRuntimePlatform() {
+      const params = new URLSearchParams(window.location.search);
+      const forced = params.get('platform');
+      if (forced === RUNTIME_PLATFORM.YANDEX || forced === RUNTIME_PLATFORM.TELEGRAM || forced === RUNTIME_PLATFORM.WEB) {
+        return forced;
+      }
+      if (typeof window.Telegram !== 'undefined' && window.Telegram.WebApp) {
+        return RUNTIME_PLATFORM.TELEGRAM;
+      }
+      const host = window.location.hostname || '';
+      if (host.includes('yandex')) {
+        return RUNTIME_PLATFORM.YANDEX;
+      }
+      return RUNTIME_PLATFORM.WEB;
+    }
+
+    async function initPlatformIntegrations(scene) {
+      if (platformInitAttempted) return;
+      platformInitAttempted = true;
+
+      if (runtimePlatform === RUNTIME_PLATFORM.YANDEX) {
+        try {
+          await ensureScriptLoaded('https://yandex.ru/games/sdk/v2');
+          if (window.YaGames && typeof window.YaGames.init === 'function') {
+            yaSdk = await window.YaGames.init();
+            if (yaSdk.features && yaSdk.features.LoadingAPI && typeof yaSdk.features.LoadingAPI.ready === 'function') {
+              yaSdk.features.LoadingAPI.ready();
+            }
+          }
+        } catch (err) {
+          console.warn('Yandex SDK init failed:', err);
+        }
+      } else if (runtimePlatform === RUNTIME_PLATFORM.TELEGRAM) {
+        try {
+          await ensureScriptLoaded('https://telegram.org/js/telegram-web-app.js');
+          if (window.Telegram && window.Telegram.WebApp) {
+            tgWebApp = window.Telegram.WebApp;
+            if (typeof tgWebApp.ready === 'function') tgWebApp.ready();
+            if (typeof tgWebApp.expand === 'function') tgWebApp.expand();
+          }
+        } catch (err) {
+          console.warn('Telegram WebApp init failed:', err);
+        }
+      }
+
+      if (hasStarted && !isGameOver) {
+        setGameplayActive(true);
+      }
+      scene.game.events.on('hidden', () => setGameplayActive(false));
+      scene.game.events.on('visible', () => {
+        if (hasStarted && !isGameOver) {
+          setGameplayActive(true);
+        }
+      });
+    }
+
+    async function ensureScriptLoaded(src) {
+      const alreadyLoaded = Array.from(document.scripts).some((script) => script.src === src);
+      if (alreadyLoaded) return;
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = src;
+        script.async = true;
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error('Failed to load script: ' + src));
+        document.head.appendChild(script);
+      });
+    }
+
+    function setGameplayActive(active) {
+      if (gameplayActive === active) return;
+      gameplayActive = active;
+      if (!yaSdk || !yaSdk.features || !yaSdk.features.GameplayAPI) return;
+      try {
+        if (active && typeof yaSdk.features.GameplayAPI.start === 'function') {
+          yaSdk.features.GameplayAPI.start();
+        } else if (!active && typeof yaSdk.features.GameplayAPI.stop === 'function') {
+          yaSdk.features.GameplayAPI.stop();
+        }
+      } catch (err) {
+        console.warn('GameplayAPI call failed:', err);
+      }
+    }
+
+    async function showRewardedAd(scene) {
+      if (runtimePlatform === RUNTIME_PLATFORM.YANDEX && yaSdk && yaSdk.adv && typeof yaSdk.adv.showRewardedVideo === 'function') {
+        return await new Promise((resolve) => {
+          yaSdk.adv.showRewardedVideo({
+            callbacks: {
+              onOpen: () => {},
+              onRewarded: () => resolve(true),
+              onClose: () => resolve(false),
+              onError: () => resolve(false)
+            }
+          });
+        });
+      }
+
+      if (runtimePlatform === RUNTIME_PLATFORM.TELEGRAM && typeof window.showTelegramRewardedAd === 'function') {
+        try {
+          const result = window.showTelegramRewardedAd();
+          if (result && typeof result.then === 'function') {
+            return await result;
+          }
+          return result !== false;
+        } catch (err) {
+          console.warn('Telegram rewarded ad failed:', err);
+          return false;
+        }
+      }
+
+      if (typeof window.showRewardedAd === 'function') {
+        try {
+          const result = window.showRewardedAd();
+          if (result && typeof result.then === 'function') {
+            return await result;
+          }
+          return result !== false;
+        } catch (err) {
+          console.warn('Rewarded ad failed:', err);
+          return false;
+        }
+      }
+
+      return await new Promise((resolve) => {
+        scene.time.delayedCall(1100, () => resolve(true));
+      });
+    }
+
+    function cleanupFarObjects(scene, height) {
+      const topLimit = ball.y - height * 2.2;
+
+      coins.getChildren().forEach((coin) => {
+        if (coin.y < topLimit) {
+          coin.destroy();
+        }
+      });
+
+      boosts.getChildren().forEach((boost) => {
+        if (boost.y < topLimit) {
+          boost.destroy();
+        }
+      });
+
+      clouds.forEach((cloud) => {
+        if (cloud.y < topLimit - 400) {
+          cloud.y = ball.y + Phaser.Math.Between(height, height * 2);
+        }
+      });
+    }
+  </script>
+</body>
+</html>
